@@ -1,0 +1,113 @@
+name: Android CI - Family Monitor
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build Family Monitor
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Extract ZIP
+      - name: Extract Android Project
+        run: |
+          ZIP_FILE="Family-Monitor-GitHub-Ready.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: ZIP project tidak ditemukan!"
+            ls -la
+            exit 1
+          fi
+
+          mkdir -p project
+          unzip -q "$ZIP_FILE" -d project
+
+          echo "Isi project:"
+          find project -maxdepth 3 -type f | head -100
+
+      # Find Gradle root
+      - name: Detect Project Directory
+        run: |
+          SETTINGS=$(find project -type f \
+            -name "settings.gradle.kts" -print -quit)
+
+          if [ -z "$SETTINGS" ]; then
+            SETTINGS=$(find project -type f \
+              -name "settings.gradle" -print -quit)
+          fi
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle tidak ditemukan!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS")
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project ditemukan: $PROJECT_DIR"
+
+          test -d "$PROJECT_DIR/parent"
+          test -d "$PROJECT_DIR/child"
+
+      # Build and test
+      - name: Run Unit Tests
+        run: |
+          cd "$PROJECT_DIR"
+          gradle :parent:testDebugUnitTest :child:testDebugUnitTest --stacktrace
+
+      - name: Run Android Lint
+        run: |
+          cd "$PROJECT_DIR"
+          gradle :parent:lintDebug :child:lintDebug --stacktrace
+
+      - name: Build Debug APKs
+        run: |
+          cd "$PROJECT_DIR"
+          gradle :parent:assembleDebug :child:assembleDebug --stacktrace
+
+      # Upload Parent APK
+      - name: Upload Parent APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: family-monitor-parent-debug
+          path: ${{ env.PROJECT_DIR }}/parent/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      # Upload Child APK
+      - name: Upload Child APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: family-monitor-child-debug
+          path: ${{ env.PROJECT_DIR }}/child/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      # Upload reports
+      - name: Upload Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: family-monitor-reports
+          path: |
+            project/**/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
