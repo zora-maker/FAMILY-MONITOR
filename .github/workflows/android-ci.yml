@@ -27,6 +27,8 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
 
       # Extract ZIP
       - name: Extract Android Project
@@ -86,8 +88,25 @@ jobs:
           cd "$PROJECT_DIR"
           gradle :parent:assembleDebug :child:assembleDebug --stacktrace
 
+      # Release APK: R8 + resource shrinking.
+      # -PsignReleaseWithDebugKey=true membuat APK release bisa di-install untuk uji coba
+      # (belum ada keystore produksi). Hapus flag ini bila keystore produksi sudah dikonfigurasi.
+      - name: Build Release APKs
+        run: |
+          cd "$PROJECT_DIR"
+          gradle :parent:assembleRelease :child:assembleRelease -PsignReleaseWithDebugKey=true --stacktrace
+
+      - name: Report APK Size
+        run: |
+          cd "$PROJECT_DIR"
+          chmod +x tools/apk-size-report.sh
+          tools/apk-size-report.sh \
+            parent/build/outputs/apk/release \
+            child/build/outputs/apk/release \
+            | tee "$GITHUB_WORKSPACE/apk-size.txt"
+
       # Upload Parent APK
-      - name: Upload Parent APK
+      - name: Upload Parent APK (debug)
         uses: actions/upload-artifact@v4
         with:
           name: family-monitor-parent-debug
@@ -95,11 +114,25 @@ jobs:
           if-no-files-found: error
 
       # Upload Child APK
-      - name: Upload Child APK
+      - name: Upload Child APK (debug)
         uses: actions/upload-artifact@v4
         with:
           name: family-monitor-child-debug
           path: ${{ env.PROJECT_DIR }}/child/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Parent APK (release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: family-monitor-parent-release
+          path: ${{ env.PROJECT_DIR }}/parent/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload Child APK (release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: family-monitor-child-release
+          path: ${{ env.PROJECT_DIR }}/child/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
       # Upload reports
@@ -110,4 +143,6 @@ jobs:
           name: family-monitor-reports
           path: |
             project/**/build/reports/lint-results-debug.html
+            apk-size.txt
           if-no-files-found: ignore
+          
